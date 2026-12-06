@@ -1,0 +1,19 @@
+zone,class_code,class,area_ha,area_km2,percent
+All,1,"Very Dense Forest (canopy >= 70%)",44722.9,447.23,36.46
+All,2,"Moderately Dense Forest (40-70%)",55775.7,557.76,45.47
+All,3,"Open Forest (10-40%)",15899.9,159.00,12.96
+All,4,"Scrub (< 10%)",582.9,5.83,0.48
+All,5,"Non-forest",3677.9,36.78,3.00
+All,6,"Water",2009.6,20.10,1.64
+Core,1,"Very Dense Forest (canopy >= 70%)",20222.3,202.22,36.58
+Core,2,"Moderately Dense Forest (40-70%)",24809.2,248.09,44.87
+Core,3,"Open Forest (10-40%)",6556.5,65.56,11.86
+Core,4,"Scrub (< 10%)",151.5,1.51,0.27
+Core,5,"Non-forest",1715.4,17.15,3.10
+Core,6,"Water",1833.3,18.33,3.32
+Buffer,1,"Very Dense Forest (canopy >= 70%)",24500.6,245.01,36.36
+Buffer,2,"Moderately Dense Forest (40-70%)",30966.5,309.67,45.96
+Buffer,3,"Open Forest (10-40%)",9343.4,93.43,13.87
+Buffer,4,"Scrub (< 10%)",431.4,4.31,0.64
+Buffer,5,"Non-forest",1962.5,19.63,2.91
+Buffer,6,"Water",176.3,1.76,0.26
