@@ -61,5 +61,18 @@
   "resolution_m": 20,
   "crs": "EPSG:32645",
   "ndvi_soil": 0.11541399359703064,
-  "ndvi_full_canopy": 0.7619085311889648
+  "ndvi_full_canopy": 0.7619085311889648,
+  "forest_type_rules": {
+    "sal_ndvi": 0.65,
+    "mixed_ndvi": 0.4,
+    "plateau_elev": 350,
+    "riparian_dist": 200,
+    "riparian_min_water": 1.0,
+    "valley_tpi": -30,
+    "valley_slope": 8,
+    "riparian_ndvi": 0.45,
+    "tpi_radius": 500,
+    "bamboo_slope": 20,
+    "bamboo_drop": 0.15
+  }
 }

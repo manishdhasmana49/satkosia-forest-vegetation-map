@@ -7,6 +7,7 @@ Data sources (free, no login needed):
   * Sentinel-2 L2A surface reflectance, Cloud-Optimised GeoTIFFs in the public
     AWS bucket  s3://sentinel-cogs  (https://registry.opendata.aws/sentinel-2-l2a-cogs/)
   * ESA WorldCover 2021 v200, 10 m land cover, public bucket s3://esa-worldcover
+  * Copernicus GLO-30 DEM, public bucket s3://copernicus-dem-30m
 
 How it works
   1. The shapefile is read and reprojected to the local UTM zone. A raster grid
@@ -29,11 +30,14 @@ How it works
         Scrub (<10 %) ... on forest/scrub land, plus Non-forest and Water.
   5. Forest vegetation map: ESA WorldCover gives the land-cover base (tree
      cover, shrubland, grassland, cropland, built-up, bare, water, wetland).
-     Tree cover is split into forest types by how green it stays in the dry
-     season (leaf retention):
-        Semi-evergreen / riparian  - stays green in the dry season
-        Moist deciduous (Sal)      - partly leafless
-        Dry deciduous              - leafless in the dry season
+     Tree cover is split into the forest types of the reserve using seasonal
+     greenness (phenology) and terrain from the Copernicus 30 m DEM:
+        Plateau Sal / Lowland Sal  - Sal is in new leaf in Mar-May (high dry-season
+                                     NDVI); split by elevation
+        Moist / Dry mixed deciduous - partly / fully leafless in the dry season
+        Riparian forest            - next to open water or on green valley floors
+        Bamboo brakes              - steep slopes, green in Feb-Mar, shed by Apr-May
+                                     (provisional rule)
      The thresholds are heuristics; tune them with field data (see --help).
   6. Outputs: GeoTIFFs, PNG maps with the core/buffer boundaries, and CSV
      area statistics (whole area and per zone).
@@ -93,6 +97,8 @@ warnings.filterwarnings("ignore", category=NotGeoreferencedWarning)
 
 S2_BUCKET = "https://sentinel-cogs.s3.us-west-2.amazonaws.com"
 S2_PREFIX = "sentinel-s2-l2a-cogs"
+DEM_URL = ("https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_{t}_DEM/"
+           "Copernicus_DSM_COG_10_{t}_DEM.tif")
 WORLDCOVER_URL = ("https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
                   "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif")
 
@@ -115,21 +121,24 @@ DENSITY_CLASSES = [
 
 # Forest vegetation / land-cover classes
 VEG_CLASSES = [
-    (1, "Semi-evergreen / Riparian forest", "#00441b"),
-    (2, "Moist deciduous (Sal) forest", "#1a9850"),
-    (3, "Dry deciduous forest", "#a6d96a"),
-    (4, "Tree cover (type not resolved)", "#4daf4a"),
-    (5, "Scrub / Shrubland", "#d8b365"),
-    (6, "Grassland / Meadow", "#ffff99"),
-    (7, "Agriculture", "#f4a582"),
-    (8, "Settlement / Built-up", "#d7191c"),
-    (9, "Barren / Rocky / Sand", "#bdbdbd"),
-    (10, "Water body", "#2c7fb8"),
-    (11, "Wetland", "#7fcdbb"),
+    (1, "Plateau Sal forest", "#00441b"),
+    (2, "Lowland Sal forest", "#2a7d3a"),
+    (3, "Moist mixed deciduous forest", "#66bd63"),
+    (4, "Dry mixed deciduous forest", "#c2e699"),
+    (5, "Riparian forest", "#1f78b4"),
+    (6, "Bamboo brakes", "#b8a400"),
+    (7, "Tree cover (type not resolved)", "#4daf4a"),
+    (8, "Scrub / Shrubland", "#d8b365"),
+    (9, "Grassland / Meadow", "#ffff99"),
+    (10, "Agriculture", "#f4a582"),
+    (11, "Settlement / Built-up", "#d7191c"),
+    (12, "Barren / Rocky / Sand", "#bdbdbd"),
+    (13, "Water body", "#08306b"),
+    (14, "Wetland", "#7fcdbb"),
 ]
 
-# ESA WorldCover codes -> VEG class (tree cover handled separately)
-WORLDCOVER_TO_VEG = {20: 5, 30: 6, 40: 7, 50: 8, 60: 9, 70: 9, 80: 10, 90: 11, 95: 11, 100: 6}
+# ESA WorldCover codes -> VEG class (tree cover, code 10, is handled separately)
+WORLDCOVER_TO_VEG = {20: 8, 30: 9, 40: 10, 50: 11, 60: 12, 70: 12, 80: 13, 90: 14, 95: 14, 100: 9}
 
 
 # ---------------------------------------------------------------- helpers
@@ -344,6 +353,79 @@ def worldcover(aoi_ll: gpd.GeoDataFrame, grid: Grid) -> np.ndarray:
     return out
 
 
+def cached_composite(cache_dir, tiles, start, end, grid, max_cloud, max_scenes, label):
+    """seasonal_composite() with an optional on-disk cache (npz) so re-runs skip downloads."""
+    if cache_dir is None:
+        return seasonal_composite(tiles, start, end, grid, max_cloud, max_scenes, label)
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = (f"s2_{start}_{end}_{grid.res:g}m_{grid.width}x{grid.height}_"
+           f"{int(grid.transform.c)}_{int(grid.transform.f)}_c{max_cloud:g}_n{max_scenes}")
+    f = cache_dir / f"{key}.npz"
+    if f.exists():
+        log(f"Using cached {label} composite {f.name}")
+        z = np.load(f, allow_pickle=False)
+        comp = {k: z[k] for k in z.files if k != "_ids"}
+        return comp, [str(i) for i in z["_ids"]]
+    comp, ids = seasonal_composite(tiles, start, end, grid, max_cloud, max_scenes, label)
+    if comp is not None:
+        np.savez_compressed(f, _ids=np.array(ids), **comp)
+    return comp, ids
+
+
+# ---------------------------------------------------------------- terrain
+def copernicus_dem(aoi_ll: gpd.GeoDataFrame, grid: Grid) -> np.ndarray:
+    """Copernicus GLO-30 DEM (30 m) resampled to the grid, metres above sea level."""
+    minx, miny, maxx, maxy = aoi_ll.total_bounds
+    out = np.full(grid.shape, np.nan, "float32")
+    for lat in range(int(np.floor(miny - 0.02)), int(np.floor(maxy + 0.02)) + 1):
+        for lon in range(int(np.floor(minx - 0.02)), int(np.floor(maxx + 0.02)) + 1):
+            t = (f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}_00_"
+                 f"{'E' if lon >= 0 else 'W'}{abs(lon):03d}_00")
+            log(f"Reading Copernicus DEM tile {t}")
+            try:
+                part = read_to_grid(DEM_URL.format(t=t), grid, Resampling.bilinear, "float32",
+                                    -32767, np.nan)
+            except Exception as e:  # noqa: BLE001  (ocean tiles do not exist)
+                log(f"   ! DEM tile {t} not available: {e}")
+                continue
+            out = np.where(np.isnan(out), part, out)
+    return out
+
+
+def terrain(dem: np.ndarray, res: float, tpi_radius_m: float):
+    """Slope (degrees) and topographic position index (m, DEM minus local mean)."""
+    from scipy import ndimage
+    filled = np.where(np.isfinite(dem), dem, np.nanmean(dem))
+    gy, gx = np.gradient(filled, res)
+    slope = np.degrees(np.arctan(np.hypot(gx, gy))).astype("float32")
+    size = max(3, int(2 * tpi_radius_m / res) | 1)
+    tpi = (filled - ndimage.uniform_filter(filled, size=size, mode="nearest")).astype("float32")
+    slope[~np.isfinite(dem)] = np.nan
+    tpi[~np.isfinite(dem)] = np.nan
+    return slope, tpi
+
+
+def remove_small(mask: np.ndarray, min_pixels: int) -> np.ndarray:
+    """Drop connected patches smaller than min_pixels."""
+    from scipy import ndimage
+    lab, n = ndimage.label(mask)
+    if n == 0:
+        return mask
+    sizes = np.bincount(lab.ravel())
+    keep = sizes >= min_pixels
+    keep[0] = False
+    return keep[lab]
+
+
+def distance_to(mask: np.ndarray, res: float) -> np.ndarray:
+    """Distance (m) from every pixel to the nearest True pixel of mask."""
+    from scipy import ndimage
+    if not mask.any():
+        return np.full(mask.shape, np.inf, "float32")
+    return (ndimage.distance_transform_edt(~mask) * res).astype("float32")
+
+
 # ---------------------------------------------------------------- analysis
 def ndi(a, b):
     with np.errstate(all="ignore"):
@@ -382,22 +464,46 @@ def density_map(fvc, wc, water, inside):
     return cls
 
 
-def vegetation_map(wc, ndvi_dry, ndvi_wet, water, inside, evergreen_t, moist_t):
+def vegetation_map(wc, water, inside, ndvi_wet, ndvi_den, ndvi_dry, dem, slope, tpi, dist_water, p):
+    """Forest vegetation classes.
+
+    Tree cover (ESA WorldCover) is split in this order, later rules overriding earlier ones:
+      1. dry-season NDVI (Mar-May; Sal is in new leaf, mixed forests are leafless):
+           >= sal_ndvi                -> Sal
+           >= mixed_ndvi              -> Moist mixed deciduous
+           <  mixed_ndvi              -> Dry mixed deciduous
+      2. Bamboo brakes: non-Sal forest on steep slopes (>= bamboo_slope deg) that is still
+         green in Feb-Mar and sheds leaves by Apr-May (NDVI drop >= bamboo_drop).
+      3. Riparian: forest within riparian_dist m of open water, or on flat valley floors
+         (TPI <= valley_tpi m, slope <= valley_slope deg) that stay green (dry NDVI >= riparian_ndvi).
+      4. Sal at or above plateau_elev m -> Plateau Sal, below -> Lowland Sal.
+    """
     cls = np.zeros(wc.shape, "uint8")
     for code, veg in WORLDCOVER_TO_VEG.items():
         cls[inside & (wc == code)] = veg
     tree = inside & (wc == 10)
-    cls[tree] = 4
+    cls[tree] = 7
+    sal = np.zeros(wc.shape, bool)
     if ndvi_dry is not None:
         known = tree & np.isfinite(ndvi_dry)
-        cls[known & (ndvi_dry >= evergreen_t)] = 1
-        cls[known & (ndvi_dry >= moist_t) & (ndvi_dry < evergreen_t)] = 2
-        cls[known & (ndvi_dry < moist_t)] = 3
-    cls[inside & water] = 10
+        sal = known & (ndvi_dry >= p.sal_ndvi)
+        cls[known & (ndvi_dry >= p.mixed_ndvi) & ~sal] = 3
+        cls[known & (ndvi_dry < p.mixed_ndvi)] = 4
+        cls[sal] = 1
+        with np.errstate(invalid="ignore"):
+            bamboo = (tree & ~sal & (slope >= p.bamboo_slope)
+                      & ((ndvi_den - ndvi_dry) >= p.bamboo_drop))
+            cls[bamboo] = 6
+            valley = (tpi <= p.valley_tpi) & (slope <= p.valley_slope) & (ndvi_dry >= p.riparian_ndvi)
+            riparian = tree & ((dist_water <= p.riparian_dist) | valley)
+        cls[riparian] = 5
+        with np.errstate(invalid="ignore"):
+            cls[sal & ~riparian & (dem < p.plateau_elev)] = 2
+    cls[inside & water] = 13
     # pixels WorldCover leaves unlabelled: decide from leaf-on NDVI
     left = inside & (cls == 0)
-    cls[left & (ndvi_wet >= 0.5)] = 4
-    cls[left & ~(ndvi_wet >= 0.5)] = 9
+    cls[left & (ndvi_wet >= 0.5)] = 7
+    cls[left & ~(ndvi_wet >= 0.5)] = 12
     return cls
 
 
@@ -540,15 +646,33 @@ def parse_args():
     p.add_argument("--density-end", default=f"{wet_year + 1}-03-15", help="canopy-density season end")
     p.add_argument("--dry-start", default=f"{dry_year}-03-01", help="dry season start")
     p.add_argument("--dry-end", default=f"{dry_year}-05-15", help="dry season end")
-    p.add_argument("--no-dry-season", action="store_true", help="skip forest-type split")
+    p.add_argument("--cache-dir", default=str(here / "cache"),
+                   help="folder for cached Sentinel-2 composites ('' to disable)")
     p.add_argument("--max-cloud", type=float, default=30, help="max scene cloud %%")
     p.add_argument("--max-scenes", type=int, default=4, help="scenes per tile per season")
     p.add_argument("--ndvi-soil", type=float, default=None, help="NDVI of bare soil (default: auto)")
     p.add_argument("--ndvi-veg", type=float, default=None, help="NDVI of full canopy (default: auto)")
-    p.add_argument("--evergreen-ndvi", type=float, default=0.65,
-                   help="dry-season NDVI >= this -> semi-evergreen/riparian")
-    p.add_argument("--moist-ndvi", type=float, default=0.40,
-                   help="dry-season NDVI >= this -> moist deciduous, below -> dry deciduous")
+    g = p.add_argument_group("forest type rules (tune with field data)")
+    g.add_argument("--sal-ndvi", type=float, default=0.65,
+                   help="dry-season NDVI >= this -> Sal (in new leaf in Mar-May)")
+    g.add_argument("--mixed-ndvi", type=float, default=0.40,
+                   help="dry-season NDVI >= this -> moist mixed deciduous, below -> dry mixed deciduous")
+    g.add_argument("--plateau-elev", type=float, default=350,
+                   help="Sal at or above this elevation (m) -> Plateau Sal, below -> Lowland Sal")
+    g.add_argument("--riparian-dist", type=float, default=200,
+                   help="forest within this distance (m) of open water -> Riparian")
+    g.add_argument("--riparian-min-water", type=float, default=1.0,
+                   help="only water bodies at least this large (ha) count for the riparian buffer")
+    g.add_argument("--valley-tpi", type=float, default=-30,
+                   help="valley floor: topographic position index <= this (m) ...")
+    g.add_argument("--valley-slope", type=float, default=8, help="... and slope <= this (deg)")
+    g.add_argument("--riparian-ndvi", type=float, default=0.45,
+                   help="... and dry-season NDVI >= this -> Riparian")
+    g.add_argument("--tpi-radius", type=float, default=500, help="radius (m) for the TPI")
+    g.add_argument("--bamboo-slope", type=float, default=20,
+                   help="bamboo brakes: non-Sal forest on slopes >= this (deg) ...")
+    g.add_argument("--bamboo-drop", type=float, default=0.15,
+                   help="... whose NDVI falls by >= this from Feb-Mar to Mar-May")
     return p.parse_args()
 
 
@@ -580,18 +704,17 @@ def main():
         zones = features.rasterize(shapes, out_shape=grid.shape, transform=grid.transform, dtype="uint8")
 
     tiles = mgrs_tiles(aoi_ll)
+    cache = a.cache_dir or None
 
     # ---- Sentinel-2 composites
-    wet, wet_ids = seasonal_composite(tiles, d(a.start), d(a.end), grid, a.max_cloud,
+    wet, wet_ids = cached_composite(cache, tiles, d(a.start), d(a.end), grid, a.max_cloud,
                                       a.max_scenes, "leaf-on season")
     if wet is None:
         sys.exit("No usable Sentinel-2 scenes for the leaf-on season; widen --start/--end or --max-cloud.")
-    dry, dry_ids = (None, [])
-    if not a.no_dry_season:
-        dry, dry_ids = seasonal_composite(tiles, d(a.dry_start), d(a.dry_end), grid, a.max_cloud,
-                                          a.max_scenes, "dry season")
+    dry, dry_ids = cached_composite(cache, tiles, d(a.dry_start), d(a.dry_end), grid, a.max_cloud,
+                                    a.max_scenes, "dry season")
 
-    den, den_ids = seasonal_composite(tiles, d(a.density_start), d(a.density_end), grid,
+    den, den_ids = cached_composite(cache, tiles, d(a.density_start), d(a.density_end), grid,
                                       a.max_cloud, a.max_scenes, "canopy-density season")
     if den is None:
         log("   no scenes for the density season; using the leaf-on composite instead")
@@ -612,7 +735,12 @@ def main():
     # ---- density
     fvc, soil, veg = fractional_cover(ndvi_den, wc, inside & ~water, a.ndvi_soil, a.ndvi_veg)
     dens = density_map(fvc, wc, water, inside)
-    vegm = vegetation_map(wc, ndvi_dry, ndvi, water, inside, a.evergreen_ndvi, a.moist_ndvi)
+    dem = copernicus_dem(aoi_ll, grid)
+    slope, tpi = terrain(dem, grid.res, a.tpi_radius)
+    # riparian distance is measured from water bodies >= --riparian-min-water ha only
+    big_water = remove_small(water, int(np.ceil(a.riparian_min_water * 1e4 / grid.res ** 2)))
+    dist_water = distance_to(big_water, grid.res)
+    vegm = vegetation_map(wc, water, inside, ndvi, ndvi_den, ndvi_dry, dem, slope, tpi, dist_water, a)
     log(f"FVC end-members: NDVI soil={soil:.3f}, full canopy={veg:.3f}")
 
     # ---- write rasters
@@ -626,6 +754,8 @@ def main():
     save_tif(out / "ndvi_density_season.tif", nan_out(ndvi_den), grid, np.nan)
     if ndvi_dry is not None:
         save_tif(out / "ndvi_dry_season.tif", nan_out(ndvi_dry), grid, np.nan)
+    save_tif(out / "elevation_m.tif", nan_out(dem), grid, np.nan)
+    save_tif(out / "slope_deg.tif", nan_out(slope), grid, np.nan)
 
     # ---- stats
     area_table(dens, DENSITY_CLASSES, grid, zones, zone_names, out / "vegetation_density_area_stats.csv")
@@ -644,9 +774,12 @@ def main():
                  f"Classes follow Forest Survey of India. Data: {den_src}. {a.res:g} m pixels.")
     plot_classes(out / "forest_vegetation_map.png", vegm, VEG_CLASSES, grid, aoi_utm, zf,
                  f"{a.name} - Forest Vegetation Map",
-                 f"Land cover: ESA WorldCover 2021 v200. Forest types from dry-season NDVI "
-                 f"(>= {a.evergreen_ndvi} semi-evergreen, >= {a.moist_ndvi} moist deciduous, "
-                 f"else dry deciduous).\nData: {wet_src}{dry_src}. {a.res:g} m pixels.")
+                 f"Land cover: ESA WorldCover 2021. Forest types from dry-season NDVI (Sal >= "
+                 f"{a.sal_ndvi:g}; moist mixed >= {a.mixed_ndvi:g}; else dry mixed), Plateau Sal >= "
+                 f"{a.plateau_elev:g} m (Copernicus DEM), Riparian <= {a.riparian_dist:g} m from water or "
+                 f"valley floor,\nBamboo brakes = non-Sal forest on slopes >= {a.bamboo_slope:g} deg "
+                 f"shedding leaves Feb-Mar to Mar-May (provisional). Data: {wet_src}{dry_src}. "
+                 f"{a.res:g} m pixels.")
     plot_continuous(out / "canopy_density_percent.png", nan_out(fvc * 100), grid, aoi_utm, zf,
                     f"{a.name} - Canopy Density (%)", "YlGn", 0, 100, "Canopy density (%)",
                     f"Fractional vegetation cover, scaled NDVI squared. Data: {den_src}.")
@@ -660,7 +793,11 @@ def main():
          "density_season": {"start": a.density_start, "end": a.density_end, "scenes": den_ids},
          "dry_season": {"start": a.dry_start, "end": a.dry_end, "scenes": dry_ids},
          "mgrs_tiles": tiles, "resolution_m": a.res, "crs": f"EPSG:{epsg}",
-         "ndvi_soil": soil, "ndvi_full_canopy": veg}, indent=2))
+         "ndvi_soil": soil, "ndvi_full_canopy": veg,
+         "forest_type_rules": {k: getattr(a, k) for k in [
+             "sal_ndvi", "mixed_ndvi", "plateau_elev", "riparian_dist", "riparian_min_water", "valley_tpi",
+             "valley_slope", "riparian_ndvi", "tpi_radius", "bamboo_slope", "bamboo_drop"]}},
+        indent=2))
     log(f"Done. Outputs in {out}")
 
 

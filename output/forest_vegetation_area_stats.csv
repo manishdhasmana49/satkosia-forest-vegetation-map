@@ -1,34 +1,43 @@
 zone,class_code,class,area_ha,area_km2,percent
-All,1,"Semi-evergreen / Riparian forest",20914.7,209.15,17.05
-All,2,"Moist deciduous (Sal) forest",77532.0,775.32,63.20
-All,3,"Dry deciduous forest",18509.4,185.09,15.09
-All,4,"Tree cover (type not resolved)",0.0,0.00,0.00
-All,5,"Scrub / Shrubland",25.3,0.25,0.02
-All,6,"Grassland / Meadow",1539.7,15.40,1.26
-All,7,"Agriculture",1326.4,13.26,1.08
-All,8,"Settlement / Built-up",17.4,0.17,0.01
-All,9,"Barren / Rocky / Sand",771.3,7.71,0.63
-All,10,"Water body",2032.7,20.33,1.66
-All,11,"Wetland",0.0,0.00,0.00
-Core,1,"Semi-evergreen / Riparian forest",9608.3,96.08,17.38
-Core,2,"Moist deciduous (Sal) forest",34035.2,340.35,61.56
-Core,3,"Dry deciduous forest",8090.4,80.90,14.63
-Core,4,"Tree cover (type not resolved)",0.0,0.00,0.00
-Core,5,"Scrub / Shrubland",5.6,0.06,0.01
-Core,6,"Grassland / Meadow",449.5,4.50,0.81
-Core,7,"Agriculture",513.5,5.14,0.93
-Core,8,"Settlement / Built-up",8.1,0.08,0.01
-Core,9,"Barren / Rocky / Sand",723.2,7.23,1.31
-Core,10,"Water body",1854.3,18.54,3.35
-Core,11,"Wetland",0.0,0.00,0.00
-Buffer,1,"Semi-evergreen / Riparian forest",11306.4,113.06,16.78
-Buffer,2,"Moist deciduous (Sal) forest",43496.8,434.97,64.55
-Buffer,3,"Dry deciduous forest",10419.0,104.19,15.46
-Buffer,4,"Tree cover (type not resolved)",0.0,0.00,0.00
-Buffer,5,"Scrub / Shrubland",19.7,0.20,0.03
-Buffer,6,"Grassland / Meadow",1090.2,10.90,1.62
-Buffer,7,"Agriculture",812.9,8.13,1.21
-Buffer,8,"Settlement / Built-up",9.2,0.09,0.01
-Buffer,9,"Barren / Rocky / Sand",48.1,0.48,0.07
-Buffer,10,"Water body",178.4,1.78,0.26
-Buffer,11,"Wetland",0.0,0.00,0.00
+All,1,"Plateau Sal forest",12273.7,122.74,10.01
+All,2,"Lowland Sal forest",6991.9,69.92,5.70
+All,3,"Moist mixed deciduous forest",69156.9,691.57,56.38
+All,4,"Dry mixed deciduous forest",13706.2,137.06,11.17
+All,5,"Riparian forest",4364.8,43.65,3.56
+All,6,"Bamboo brakes",10462.6,104.63,8.53
+All,7,"Tree cover (type not resolved)",0.0,0.00,0.00
+All,8,"Scrub / Shrubland",25.3,0.25,0.02
+All,9,"Grassland / Meadow",1539.7,15.40,1.26
+All,10,"Agriculture",1326.4,13.26,1.08
+All,11,"Settlement / Built-up",17.4,0.17,0.01
+All,12,"Barren / Rocky / Sand",771.3,7.71,0.63
+All,13,"Water body",2032.7,20.33,1.66
+All,14,"Wetland",0.0,0.00,0.00
+Core,1,"Plateau Sal forest",5708.2,57.08,10.32
+Core,2,"Lowland Sal forest",3054.4,30.54,5.52
+Core,3,"Moist mixed deciduous forest",29801.3,298.01,53.90
+Core,4,"Dry mixed deciduous forest",6215.1,62.15,11.24
+Core,5,"Riparian forest",2317.0,23.17,4.19
+Core,6,"Bamboo brakes",4637.8,46.38,8.39
+Core,7,"Tree cover (type not resolved)",0.0,0.00,0.00
+Core,8,"Scrub / Shrubland",5.6,0.06,0.01
+Core,9,"Grassland / Meadow",449.5,4.50,0.81
+Core,10,"Agriculture",513.5,5.14,0.93
+Core,11,"Settlement / Built-up",8.1,0.08,0.01
+Core,12,"Barren / Rocky / Sand",723.2,7.23,1.31
+Core,13,"Water body",1854.3,18.54,3.35
+Core,14,"Wetland",0.0,0.00,0.00
+Buffer,1,"Plateau Sal forest",6565.5,65.65,9.74
+Buffer,2,"Lowland Sal forest",3937.6,39.38,5.84
+Buffer,3,"Moist mixed deciduous forest",39355.6,393.56,58.41
+Buffer,4,"Dry mixed deciduous forest",7491.1,74.91,11.12
+Buffer,5,"Riparian forest",2047.7,20.48,3.04
+Buffer,6,"Bamboo brakes",5824.8,58.25,8.64
+Buffer,7,"Tree cover (type not resolved)",0.0,0.00,0.00
+Buffer,8,"Scrub / Shrubland",19.7,0.20,0.03
+Buffer,9,"Grassland / Meadow",1090.2,10.90,1.62
+Buffer,10,"Agriculture",812.9,8.13,1.21
+Buffer,11,"Settlement / Built-up",9.2,0.09,0.01
+Buffer,12,"Barren / Rocky / Sand",48.1,0.48,0.07
+Buffer,13,"Water body",178.4,1.78,0.26
+Buffer,14,"Wetland",0.0,0.00,0.00

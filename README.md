@@ -8,6 +8,7 @@ All input data is free and read straight from public cloud buckets, so you need 
 
 * **Sentinel-2 L2A** surface reflectance, from the AWS Open Data bucket `sentinel-cogs` (10–20 m, cloud-masked median composites)
 * **ESA WorldCover 2021 v200**, 10 m land cover, from the bucket `esa-worldcover`
+* **Copernicus GLO-30 DEM**, 30 m elevation, from the bucket `copernicus-dem-30m`
 
 ## Quick start
 
@@ -31,10 +32,20 @@ A run takes about 5 minutes at 20 m. Everything is written to `output/`.
    | Early dry season | 1 Feb – 15 Mar | canopy density |
    | Dry / leaf-off | 1 Mar – 15 May | forest type |
 3. **Vegetation density map.** Canopy density is estimated as fractional vegetation cover with the Carlson & Ripley scaled-NDVI model: `N* = (NDVI − NDVIsoil)/(NDVIveg − NDVIsoil)`, `FVC = N*²`. NDVIsoil is the median NDVI of bare pixels and NDVIveg is the 99th percentile of tree cover. Pixels are then grouped into the **Forest Survey of India** classes on WorldCover tree/shrub land: Very Dense (≥70%), Moderately Dense (40–70%), Open (10–40%) and Scrub (<10%), plus Non-forest and Water. The early-dry-season image is used because leaf-on NDVI saturates over forest (0.75–0.87 across almost the whole reserve) and cannot separate the density classes.
-4. **Forest vegetation map.** ESA WorldCover supplies the land-cover classes: scrub, grassland, agriculture, settlement, barren, water and wetland. Tree cover is split into forest types by how green it stays in the dry season (dry-season NDVI):
-   * ≥ 0.65: Semi-evergreen / Riparian forest
-   * 0.40 – 0.65: Moist deciduous (Sal) forest
-   * < 0.40: Dry deciduous forest
+4. **Forest vegetation map.** ESA WorldCover supplies the land-cover classes: scrub, grassland, agriculture, settlement,
+   barren, water and wetland. Tree cover is split into the forest types of the reserve using seasonal greenness and
+   terrain from the DEM. The rules are applied in this order, and a later rule overrides an earlier one:
+
+   | Forest class | Rule (default; change with the option shown) |
+   |---|---|
+   | Sal forest | dry-season (Mar–May) NDVI ≥ 0.65 (`--sal-ndvi`). Sal is in new leaf when the mixed forests are leafless |
+   | Moist mixed deciduous | dry-season NDVI 0.40–0.65 (`--mixed-ndvi`) |
+   | Dry mixed deciduous | dry-season NDVI < 0.40 |
+   | Bamboo brakes *(provisional)* | non-Sal forest on slopes ≥ 20° (`--bamboo-slope`) that is still green in Feb–Mar and sheds by Mar–May (NDVI drop ≥ 0.15, `--bamboo-drop`) |
+   | Riparian forest | within 200 m of a water body ≥ 1 ha (`--riparian-dist`, `--riparian-min-water`), or on flat valley floors (TPI ≤ −30 m, slope ≤ 8°) that stay green (dry NDVI ≥ 0.45) |
+   | Plateau Sal / Lowland Sal | Sal at or above 350 m elevation (`--plateau-elev`) is Plateau Sal; below 350 m it is Lowland Sal |
+
+   The thresholds and rules used in each run are recorded in `output/scenes_used.json`.
 
 ## Outputs (`output/`)
 
@@ -44,6 +55,7 @@ A run takes about 5 minutes at 20 m. Everything is written to `output/`.
 | `vegetation_density_map.png` / `vegetation_density_classes.tif` | FSI canopy density classes |
 | `canopy_density_percent.png` / `.tif` | Continuous canopy density, 0–100% |
 | `ndvi_leaf_on.*`, `ndvi_density_season.tif`, `ndvi_dry_season.tif` | NDVI composites |
+| `elevation_m.tif`, `slope_deg.tif` | Terrain from the Copernicus DEM |
 | `true_colour_composite.png` | Sentinel-2 true colour |
 | `*_area_stats.csv` | Area of each class, for the whole reserve and for Core and Buffer separately |
 | `scenes_used.json` | The Sentinel-2 scenes, dates and parameters used |
@@ -66,9 +78,12 @@ A run takes about 5 minutes at 20 m. Everything is written to `output/`.
 ### Forest vegetation
 | Class | All (km²) | Core (km²) | Buffer (km²) | % of reserve |
 |---|---:|---:|---:|---:|
-| Semi-evergreen / Riparian forest | 209.15 | 96.08 | 113.06 | 17.1 |
-| Moist deciduous (Sal) forest | 775.32 | 340.35 | 434.97 | 63.2 |
-| Dry deciduous forest | 185.09 | 80.90 | 104.19 | 15.1 |
+| Plateau Sal forest | 122.74 | 57.08 | 65.65 | 10.0 |
+| Lowland Sal forest | 69.92 | 30.54 | 39.38 | 5.7 |
+| Moist mixed deciduous forest | 691.57 | 298.01 | 393.56 | 56.4 |
+| Dry mixed deciduous forest | 137.06 | 62.15 | 74.91 | 11.2 |
+| Riparian forest | 43.65 | 23.17 | 20.48 | 3.6 |
+| Bamboo brakes | 104.63 | 46.38 | 58.25 | 8.5 |
 | Scrub / Shrubland | 0.25 | 0.06 | 0.20 | 0.0 |
 | Grassland / Meadow | 15.40 | 4.50 | 10.90 | 1.3 |
 | Agriculture | 13.26 | 5.14 | 8.13 | 1.1 |
@@ -80,6 +95,9 @@ A run takes about 5 minutes at 20 m. Everything is written to `output/`.
 
 * Canopy density from NDVI is a spectral proxy. FSI calibrates its classes with field plots, so check these against
   ground data before using them officially. The NDVI end-members can be overridden with `--ndvi-soil` and `--ndvi-veg`.
-* The forest-type thresholds (`--evergreen-ndvi`, `--moist-ndvi`) are heuristic. They separate forests by how green
-  they stay in the dry season, not by species, so tune them with field plots or a working-plan forest-type map.
+* The forest-type rules are heuristics built from phenology and terrain, not from species data. Tune them with field
+  plots or the forest working-plan map. **Bamboo brakes** are the least certain class: bamboo under a tree canopy cannot
+  be seen from above, and the rule only picks out steep slopes that lose their leaves late. If you have field points or
+  polygons for each class, a supervised classifier (for example Random Forest) trained on them would be more reliable.
+* The 350 m plateau threshold is a simple elevation split. Adjust it to the local plateau edges with `--plateau-elev`.
 * ESA WorldCover is from 2021. Land-cover changes since then show up only in the density and NDVI layers.
